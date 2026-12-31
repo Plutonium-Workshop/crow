@@ -1,4 +1,4 @@
-# CROW
+<h1 align="center">CROW</h1>
 
 <p align="center">
   <img src="assets/crow.png" width="120" alt="Crow Logo" />
