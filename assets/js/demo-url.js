@@ -3,6 +3,7 @@
   'use strict';
 
   var PREFIX = '/p/';
+  var STRATOS_PREFIX = '/stratos/';
 
   // "example.com" -> "https://example.com/". Returns null for invalid or non-http(s) input.
   function normalizeInput(raw) {
@@ -23,6 +24,8 @@
     }
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
     if (!u.hostname) return null;
+    // Chrome turns stray spaces into host characters like "not%20a%20url".
+    if (/%|\s/.test(u.hostname)) return null;
     return u.href;
   }
 
@@ -44,10 +47,33 @@
     return String(origin).replace(/\/+$/, '') + path;
   }
 
+  // Stratos (friend's proxy) addresses look like /stratos/<encoded full URL>.
+  // The hash stays outside the encoded URL, as Stratos expects.
+  function toStratosPath(targetUrl) {
+    var u;
+    try {
+      u = new URL(targetUrl);
+    } catch (e) {
+      return null;
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    var hash = u.hash;
+    u.hash = '';
+    return STRATOS_PREFIX + encodeURIComponent(u.href) + hash;
+  }
+
+  function buildStratosUrl(origin, targetUrl) {
+    var path = toStratosPath(targetUrl);
+    if (!path) return null;
+    return String(origin).replace(/\/+$/, '') + path;
+  }
+
   var api = {
     normalizeInput: normalizeInput,
     toProxyPath: toProxyPath,
-    buildProxyUrl: buildProxyUrl
+    buildProxyUrl: buildProxyUrl,
+    toStratosPath: toStratosPath,
+    buildStratosUrl: buildStratosUrl
   };
 
   global.CrowDemoUrl = api;

@@ -1,0 +1,16 @@
+{
+  "routes": [
+    {
+      "id": "direct",
+      "name": "Direct (this server)",
+      "wisp": "/wisp/",
+      "proxy": ""
+    },
+    {
+      "id": "backup",
+      "name": "Backup (public Wisp)",
+      "wisp": "wss://wisp.mercurywork.shop/",
+      "proxy": ""
+    }
+  ]
+}

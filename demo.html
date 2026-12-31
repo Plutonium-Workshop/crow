@@ -139,6 +139,25 @@
     .demo-links { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .demo-links .label { font-size: 12px; color: var(--muted); margin-right: 2px; }
 
+    .proxy-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .proxy-pick .label { font-size: 12px; color: var(--muted); margin-right: 2px; }
+    .proxy-pick .chip[aria-pressed="true"] { border-color: #f2f2f2; background: #23232b; }
+    .proxy-pick .chip[aria-pressed="false"] { opacity: 0.65; }
+
+    .proxy-note { font-size: 12px; color: var(--muted); line-height: 1.5; }
+    .proxy-note[hidden] { display: none; }
+
+    .engine-helper {
+      position: fixed;
+      right: 0;
+      bottom: 0;
+      width: 1px;
+      height: 1px;
+      border: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+
     .chip {
       display: inline-flex;
       flex-direction: column;
@@ -235,10 +254,16 @@
   <main>
     <section class="intro">
       <h1>Proxy tester</h1>
-      <p>Enter a link and Crow will load it through the proxy. Pick a demo link or open the result in a new tab if a site blocks frames.</p>
+      <p>Enter a link and Crow will load it through the proxy you pick. Pick a demo link or open the result in a new tab if a site blocks frames.</p>
     </section>
 
     <section class="tester">
+      <div class="proxy-pick" id="proxy-pick" role="group" aria-label="Proxy to use">
+        <span class="label">Proxy:</span>
+        <button type="button" class="chip" data-proxy="crow" aria-pressed="true"><span>Crow</span><small>this proxy</small></button>
+        <button type="button" class="chip" data-proxy="stratos" aria-pressed="false"><span>Stratos</span><small>friend's proxy</small></button>
+      </div>
+      <p class="proxy-note" id="proxy-note" hidden>Stratos is a separate proxy by another author. It is loaded unchanged from /stratos/, uses its own service worker and Wisp tunnel, and needs localhost or HTTPS.</p>
       <form class="url-form" id="url-form" autocomplete="off">
         <input id="url-input" name="url" type="text" inputmode="url" placeholder="https://example.com" aria-label="Link to proxy" spellcheck="false" />
         <button type="submit">Open in proxy</button>
@@ -271,7 +296,7 @@
     </section>
 
     <footer class="note">
-      Crow is a local proxy. Sites that refuse to be embedded in a frame may need the "Open in new tab" button. Links are loaded from this machine through the Crow server.
+      Crow is a local proxy. Sites that refuse to be embedded in a frame may need the "Open in new tab" button. Crow loads links through the server on this machine. Stratos is a separate proxy and loads links through its own tunnel.
     </footer>
   </main>
 

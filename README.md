@@ -17,7 +17,7 @@
 
 Crow is a modern web proxy focused on simplicity, performance, and a clean browsing experience.
 
-It uses a server-side rewriter and an injected browser runtime. There is no service worker, no external tunnel, and no build step. Crow runs on plain Node.js with zero dependencies.
+It uses a server-side rewriter and an injected browser runtime. There is no service worker, no external tunnel, and no build step. Crow runs on plain Node.js with zero dependencies. The optional Stratos option in the tester is a separate project and is **not part of Crow** (see below).
 
 ## Features
 
@@ -43,7 +43,11 @@ npm start
 
 Then open the proxy tester: <http://127.0.0.1:3001/demo.html>
 
-Enter any link or pick a demo site. You can also open a page directly:
+Enter any link or pick a demo site.
+
+> **Stratos is separate from Crow.** The tester's **Proxy** picker also offers **Stratos**, a different proxy made by another author. It is **not part of Crow**, and its code, behavior and bugs are not Crow's. It is copied unchanged from the author's bundle into `vendor/stratos/` and served at `/stratos/`; it uses its own service worker and a Wisp tunnel, so it needs localhost or HTTPS.
+
+You can also open a page directly:
 
 ```
 http://127.0.0.1:3001/p/https/example.com/
@@ -77,6 +81,8 @@ src/
 public/
   crow.client.js          In-page runtime hooks
   crow.worker.js          Worker runtime hooks
+vendor/
+  stratos/                Stratos bundle (separate project, NOT part of Crow; unmodified), served at /stratos/
 demo.html                 Proxy tester page
 assets/js/                Tester JavaScript (demo.js, demo-links.js, demo-url.js)
 index.html                Landing page
@@ -95,7 +101,7 @@ index.html                Landing page
 - **Script `location` assignments** such as `location.href = "https://other.site"` cannot be intercepted by the runtime. Root-relative assignments are caught by the server fallback, but absolute navigations leave the proxy.
 - **Framebusters** (for example `top.location = ...`) are blocked in the tester iframe by the sandbox attribute. Use "Open in new tab" for sites that refuse framing.
 - **Cross-origin messages** see the proxy origin instead of the original origin. `postMessage` origin checks are not emulated.
-- **Service workers** are disabled for proxied pages, because a site worker registered on the proxy origin would bypass rewriting.
+- **Service workers** are disabled for pages loaded through Crow's `/p/` proxy, because a site worker registered on the proxy origin would bypass rewriting. Stratos is separate and uses its own service worker; that worker only controls `/stratos/`.
 - **Origin policies are not enforced.** CSP, COOP/COEP, CORP, HSTS, and similar headers are stripped so rewritten pages can work. Treat proxied pages as less isolated than normal browser tabs.
 - **Cookies are host-scoped.** Crow's cookie jar treats every cookie as host-only, so a cookie set with a parent `Domain` applies only to the exact host that set it. Cookies set by page scripts with `document.cookie` reach the site on HTTP requests, but not on WebSocket handshakes, and the Cookie Store API (`cookieStore`) is not virtualized.
 - **Sessions are in memory.** Restarting Crow clears server-side cookies.
@@ -104,3 +110,5 @@ index.html                Landing page
 ## License
 
 See [LICENSE](LICENSE) for details.
+
+The Stratos bundle in `vendor/stratos/` is separate third-party code, not part of Crow. It keeps its own licenses and notices (its README lists the Mercury Workshop components it includes), and Crow's license does not apply to it.

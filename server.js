@@ -39,6 +39,11 @@ const ROOT_FILES = {
   '/demo.html': 'demo.html',
 };
 
+// Stratos is a separate proxy bundle by another author. It is served unchanged
+// under /stratos/ so its service worker gets the scope it expects.
+const STRATOS_PREFIX = '/stratos';
+const STRATOS_DIR = path.join(config.ROOT, 'vendor', 'stratos');
+
 function sendText(res, status, text) {
   const buf = Buffer.from(String(text), 'utf8');
   res.writeHead(status, {
@@ -102,6 +107,20 @@ function serveAsset(req, res, pathname) {
   return serveFile(req, res, filePath, MIME[path.extname(filePath).toLowerCase()]);
 }
 
+function serveStratos(req, res, pathname) {
+  if (pathname === STRATOS_PREFIX) {
+    return redirect(res, STRATOS_PREFIX + '/');
+  }
+  let rel = pathname.slice(STRATOS_PREFIX.length + 1);
+  if (!rel) rel = 'index.html';
+  if (rel.includes('..') || rel.includes('\\') || rel.includes('\0') || !/^[a-zA-Z0-9._/-]+$/.test(rel)) {
+    return sendText(res, 404, 'Not found');
+  }
+  const filePath = path.resolve(STRATOS_DIR, rel);
+  if (!filePath.startsWith(STRATOS_DIR + path.sep)) return sendText(res, 404, 'Not found');
+  return serveFile(req, res, filePath, MIME[path.extname(filePath).toLowerCase()]);
+}
+
 function sendBadProxyUrl(res) {
   return sendHtml(res, 400, `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Invalid proxy URL · Crow</title>
@@ -160,6 +179,11 @@ async function route(req, res, sessions) {
     const normalized = normalizeEntryUrl(input);
     if (!normalized) return redirect(res, '/demo.html?error=invalid');
     return redirect(res, proxyPathForUrl(new URL(normalized), true));
+  }
+
+  // 3b. Stratos proxy bundle (third-party, unmodified).
+  if (pathname === STRATOS_PREFIX || pathname.startsWith(STRATOS_PREFIX + '/')) {
+    return serveStratos(req, res, pathname);
   }
 
   // 4. Crow pages and static assets.
