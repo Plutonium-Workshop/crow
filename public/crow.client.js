@@ -401,20 +401,85 @@
 
   // ----------------------------------------------------------- history & popups
 
+  // Rewrite URLs passed to pushState/replaceState so SPA navigations keep the proxy
+  // prefix. Patch the prototype, not the history instance: sites (YouTube) bind these
+  // methods from History.prototype and from a fresh about:blank iframe realm to bypass
+  // overrides placed on window.history.
+  var patchedHistoryProtos = new WeakSet();
+  function patchHistoryProto(proto, ownWindowOnly) {
+    try {
+      if (!proto || patchedHistoryProtos.has(proto)) return;
+      patchedHistoryProtos.add(proto);
+      ['pushState', 'replaceState'].forEach(function (name) {
+        var native = proto[name];
+        if (typeof native !== 'function') return;
+        proto[name] = function (state, title, url) {
+          try {
+            if ((!ownWindowOnly || this === window.history) && arguments.length >= 3 && url !== undefined && url !== null) {
+              var args = Array.prototype.slice.call(arguments);
+              args[2] = toProxied(String(url));
+              return native.apply(this, args);
+            }
+          } catch (e) {}
+          return native.apply(this, arguments);
+        };
+      });
+    } catch (e) {}
+  }
+  patchHistoryProto(History.prototype, false);
+
+  // Same-origin child realms (hidden helper iframes) have their own History prototypes.
+  // Patch them when their window is accessed; calls made with this window's history as
+  // the receiver still get a proxied URL.
+  function patchChildHistory(win) {
+    try {
+      if (win && win !== window) patchHistoryProto(win.History && win.History.prototype, true);
+    } catch (e) {}
+  }
+
   try {
-    ['pushState', 'replaceState'].forEach(function (name) {
-      var native = history[name];
-      history[name] = function (state, title, url) {
+    var frameCwDesc = typeof HTMLIFrameElement !== 'undefined'
+      ? Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow')
+      : null;
+    if (frameCwDesc && frameCwDesc.get && frameCwDesc.configurable) {
+      var nativeContentWindow = frameCwDesc.get;
+      Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+        configurable: true,
+        enumerable: frameCwDesc.enumerable,
+        get: function () {
+          var win = nativeContentWindow.call(this);
+          try { if (win) patchChildHistory(win); } catch (e) {}
+          return win;
+        }
+      });
+    }
+  } catch (e) {}
+
+  // Modern SPAs (YouTube, for example) use the Navigation API, which bypasses
+  // history.pushState. Rewrite URLs passed to it so same-document navigations keep
+  // the proxy prefix.
+  try {
+    var navProto = window.navigation && Object.getPrototypeOf(window.navigation);
+    if (navProto && typeof navProto.navigate === 'function') {
+      var nativeNavigate = navProto.navigate;
+      navProto.navigate = function (url, options) {
         try {
-          if (arguments.length >= 3 && url !== undefined && url !== null) {
-            var args = Array.prototype.slice.call(arguments);
-            args[2] = toProxied(String(url));
-            return native.apply(this, args);
+          if (url !== undefined && url !== null) url = toProxied(String(url));
+        } catch (e) {}
+        return options !== undefined ? nativeNavigate.call(this, url, options) : nativeNavigate.call(this, url);
+      };
+    }
+    if (navProto && typeof navProto.updateCurrentEntry === 'function') {
+      var nativeUpdateEntry = navProto.updateCurrentEntry;
+      navProto.updateCurrentEntry = function (options) {
+        try {
+          if (options && typeof options === 'object' && options.url !== undefined && options.url !== null) {
+            options = Object.assign({}, options, { url: toProxied(String(options.url)) });
           }
         } catch (e) {}
-        return native.apply(this, arguments);
+        return nativeUpdateEntry.call(this, options);
       };
-    });
+    }
   } catch (e) {}
 
   if (window.open) {
@@ -629,6 +694,29 @@
   // Proxied pages are already same-origin with each other, and a site's service worker
   // registered on the proxy origin would break rewriting. Hide the API so sites skip it.
   try { delete Navigator.prototype.serviceWorker; } catch (e) {}
+
+  // ------------------------------------------------- view transition workaround
+
+  // Chromium's Blink ViewTransitions implementation crashes the compositor
+  // (STATUS_BREAKPOINT, crbug.com/588541111) when a framed page runs a view transition.
+  // The bug is present through Chrome 160 and fixed in Chrome 161. YouTube calls
+  // document.startViewTransition() during SPA navigation, so on affected versions start
+  // the transition and skip it immediately: the DOM update callback still runs, but no
+  // transition animation is drawn. Remove this once Chrome 161 is the minimum target.
+  try {
+    var nativeStartViewTransition = Document.prototype.startViewTransition;
+    var chromium = /Chrome(?:ium)?\/(\d+)/.exec(navigator.userAgent || '');
+    var chromiumMajor = chromium ? Number(chromium[1]) : 0;
+    if (typeof nativeStartViewTransition === 'function' && chromiumMajor > 0 && chromiumMajor < 161) {
+      Document.prototype.startViewTransition = function () {
+        var transition = nativeStartViewTransition.apply(this, arguments);
+        try {
+          if (transition && typeof transition.skipTransition === 'function') transition.skipTransition();
+        } catch (e) {}
+        return transition;
+      };
+    }
+  } catch (e) {}
 
   window.__crow = {
     version: '0.2.0',
