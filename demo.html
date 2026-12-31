@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Proxy Tester · Crow</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0e0e11;
+      --panel: #141418;
+      --panel-2: #17171c;
+      --border: #2a2a32;
+      --text: #f2f2f2;
+      --muted: #9a9aa6;
+      --accent: #f2f2f2;
+    }
+
+    body {
+      min-height: 100vh;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+    }
+
+    a { color: inherit; }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(14, 14, 17, 0.9);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .brand img { width: 28px; height: 28px; object-fit: contain; display: block; }
+
+    .badge {
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: #b8b8c2;
+      background: var(--panel-2);
+    }
+
+    .topbar nav { display: flex; align-items: center; gap: 16px; font-size: 14px; }
+    .topbar nav a { color: var(--muted); text-decoration: none; }
+    .topbar nav a:hover { color: var(--text); }
+
+    main {
+      width: 100%;
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 28px 24px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      flex: 1;
+    }
+
+    .intro h1 { font-size: 24px; letter-spacing: -0.01em; margin-bottom: 6px; }
+    .intro p { color: var(--muted); font-size: 14px; line-height: 1.5; }
+
+    .tester {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .url-form { display: flex; gap: 10px; }
+
+    .url-form input {
+      flex: 1;
+      min-width: 0;
+      padding: 11px 14px;
+      font-size: 15px;
+      color: var(--text);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      outline: none;
+      font-family: inherit;
+    }
+
+    .url-form input:focus { border-color: #5a5a68; }
+    .url-form input::placeholder { color: #6d6d7a; }
+
+    button, .button {
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      color: #0e0e11;
+      background: var(--accent);
+      border: 1px solid var(--accent);
+      border-radius: 10px;
+      padding: 10px 18px;
+      cursor: pointer;
+      white-space: nowrap;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+
+    button:hover, .button:hover { opacity: 0.88; }
+
+    .button.secondary, button.secondary {
+      background: var(--panel-2);
+      color: var(--text);
+      border-color: var(--border);
+      font-weight: 500;
+      padding: 7px 12px;
+      font-size: 13px;
+      border-radius: 8px;
+    }
+
+    .demo-links { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .demo-links .label { font-size: 12px; color: var(--muted); margin-right: 2px; }
+
+    .chip {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 1px;
+      padding: 6px 12px;
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .chip small { font-weight: 400; font-size: 11px; color: var(--muted); }
+    .chip:hover { border-color: #4a4a58; opacity: 1; }
+
+    .status { font-size: 13px; color: var(--muted); min-height: 18px; }
+    .status.error { color: #ff8f8f; }
+    .status.ok { color: #9fe3a8; }
+
+    .viewer {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      min-height: 240px;
+    }
+
+    .viewer[hidden] { display: none; }
+
+    .viewer-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel-2);
+    }
+
+    .viewer-current {
+      flex: 1;
+      min-width: 0;
+      font-size: 13px;
+      color: #cfcfd8;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    .viewer-frame-wrap { position: relative; flex: 1; background: #fff; }
+    .viewer iframe { display: block; width: 100%; height: 68vh; min-height: 420px; border: 0; background: #fff; }
+
+    .empty {
+      border: 1px dashed var(--border);
+      border-radius: 14px;
+      padding: 44px 24px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.6;
+      background: var(--panel);
+    }
+
+    .empty strong { color: var(--text); font-weight: 600; }
+
+    footer.note { font-size: 12px; color: #6d6d7a; line-height: 1.5; }
+
+    @media (max-width: 640px) {
+      .url-form { flex-direction: column; }
+      .viewer iframe { height: 60vh; min-height: 320px; }
+      .viewer-bar { flex-wrap: wrap; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/index.html">
+      <img src="/assets/crow.png" alt="Crow logo" />
+      Crow
+      <span class="badge">In Development</span>
+    </a>
+    <nav>
+      <a href="/index.html">Home</a>
+      <a href="https://github.com/Plutonium-Workshop/crow" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="intro">
+      <h1>Proxy tester</h1>
+      <p>Enter a link and Crow will load it through the proxy. Pick a demo link or open the result in a new tab if a site blocks frames.</p>
+    </section>
+
+    <section class="tester">
+      <form class="url-form" id="url-form" autocomplete="off">
+        <input id="url-input" name="url" type="text" inputmode="url" placeholder="https://example.com" aria-label="Link to proxy" spellcheck="false" />
+        <button type="submit">Open in proxy</button>
+      </form>
+      <div class="demo-links" id="demo-links" aria-label="Demo links">
+        <span class="label">Try:</span>
+      </div>
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+    </section>
+
+    <div class="empty" id="viewer-empty">
+      <strong>No page loaded yet.</strong><br />
+      Pick a demo link above or enter any http(s) URL to test the proxy.
+    </div>
+
+    <section class="viewer" id="viewer" hidden>
+      <div class="viewer-bar">
+        <span class="viewer-current" id="viewer-current" title=""></span>
+        <button type="button" class="secondary" id="reload-frame">Reload</button>
+        <a class="button secondary" id="open-new" href="#" target="_blank" rel="noopener">Open in new tab</a>
+      </div>
+      <div class="viewer-frame-wrap">
+        <iframe
+          id="proxy-frame"
+          title="Proxied page"
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-presentation allow-pointer-lock"
+          allow="fullscreen; autoplay; clipboard-read; clipboard-write"
+        ></iframe>
+      </div>
+    </section>
+
+    <footer class="note">
+      Crow is a local proxy. Sites that refuse to be embedded in a frame may need the "Open in new tab" button. Links are loaded from this machine through the Crow server.
+    </footer>
+  </main>
+
+  <script src="/assets/js/demo-url.js" defer></script>
+  <script src="/assets/js/demo-links.js" defer></script>
+  <script src="/assets/js/demo.js" defer></script>
+</body>
+</html>
