@@ -6,8 +6,10 @@
   window.__crowInstalled = true;
 
   var PREFIX = cfg.prefix || '/p/';
+  var RUNTIME_PREFIX = cfg.runtimePrefix || '/__crow/';
   var PROXY_ORIGIN = location.origin;
   var NativeURL = window.URL;
+  var nativeFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
   var SPECIAL = /^(?:data|blob|javascript|about|mailto|tel|sms|magnet|filesystem|file):/i;
   var PROXY_SCHEMES = { http: 1, https: 1, ws: 1, wss: 1 };
   var URL_ATTRS = { src: 1, href: 1, action: 1, formaction: 1, poster: 1, background: 1, cite: 1, longdesc: 1, manifest: 1, 'xlink:href': 1, lowsrc: 1, dynsrc: 1, codebase: 1 };
@@ -37,6 +39,34 @@
     var hostAndPath = slash === -1 ? '' : rest.slice(slash + 1);
     if (!hostAndPath) return u.href;
     return scheme + '://' + hostAndPath + u.search + u.hash;
+  }
+
+  // /p/https/example.com/a -> https://example.com/a (null when the URL is not a proxy path)
+  function decodeProxyHref(href) {
+    var u = parseAbs(String(href), location.href);
+    if (!u) return null;
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    if (u.origin !== PROXY_ORIGIN || u.pathname.indexOf(PREFIX) !== 0) return null;
+    var rest = u.pathname.slice(PREFIX.length);
+    var slash = rest.indexOf('/');
+    var scheme = slash === -1 ? rest : rest.slice(0, slash);
+    if (!PROXY_SCHEMES[scheme]) return null;
+    var hostAndPath = slash === -1 ? '' : rest.slice(slash + 1);
+    if (!hostAndPath) return null;
+    return scheme + '://' + hostAndPath + u.search + u.hash;
+  }
+
+  function toSiteUrl(href) {
+    if (href == null) return href;
+    var s = String(href);
+    var decoded = decodeProxyHref(s);
+    if (decoded) return decoded;
+    var u = parseAbs(s, location.href);
+    if (u && (u.protocol === 'http:' || u.protocol === 'https:') && u.origin === PROXY_ORIGIN) {
+      var mapped = parseAbs(u.pathname + u.search + u.hash, cfg.origin);
+      if (mapped) return mapped.href;
+    }
+    return s;
   }
 
   // Map any proxy-origin URL back to the site URL it represents.
@@ -140,6 +170,86 @@
   }
   try { window.URL = CrowURL; } catch (e) {}
 
+  // ------------------------------------------------------------------ location
+
+  // Pages should see their real address, not the /p/ proxy path. Static scripts have
+  // `location` rewritten to window.__crow$location; document.location and the document
+  // URL getters are patched here for everything else.
+  var nativeLocation = window.location;
+
+  function siteHref() {
+    return decodeProxyHref(nativeLocation.href) || cfg.target || nativeLocation.href;
+  }
+
+  function siteUrlObject() {
+    return parseAbs(siteHref()) || parseAbs(cfg.target) || parseAbs('https://example.invalid/');
+  }
+
+  function navigateTo(raw, replace) {
+    var target;
+    try {
+      target = new NativeURL(String(raw), siteHref());
+    } catch (e) {
+      return;
+    }
+    if (target.protocol === 'http:' || target.protocol === 'https:') {
+      var proxied = toProxied(target.href);
+      try {
+        if (replace) nativeLocation.replace(proxied);
+        else nativeLocation.assign(proxied);
+        return;
+      } catch (e) {}
+    }
+    try {
+      if (replace) nativeLocation.replace(String(raw));
+      else nativeLocation.assign(String(raw));
+    } catch (e) {}
+  }
+
+  var fakeLocation = {};
+  ['href', 'origin', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash'].forEach(function (prop) {
+    var desc = {
+      configurable: true,
+      enumerable: true,
+      get: function () {
+        var u = siteUrlObject();
+        return prop === 'href' ? u.href : u[prop];
+      }
+    };
+    if (prop === 'href') {
+      desc.set = function (value) { navigateTo(value, false); };
+    } else if (prop === 'pathname' || prop === 'search' || prop === 'hash') {
+      desc.set = function (value) {
+        try {
+          var u = new NativeURL(siteHref());
+          u[prop] = String(value);
+          navigateTo(u.href, false);
+        } catch (e) {}
+      };
+    }
+    try { Object.defineProperty(fakeLocation, prop, desc); } catch (e) {}
+  });
+  fakeLocation.ancestorOrigins = [];
+  fakeLocation.assign = function (value) { navigateTo(value, false); };
+  fakeLocation.replace = function (value) { navigateTo(value, true); };
+  fakeLocation.reload = function () {
+    try { nativeLocation.reload(); } catch (e) {}
+  };
+  fakeLocation.toString = function () { return siteHref(); };
+  fakeLocation.valueOf = function () { return siteHref(); };
+  window.__crow$location = fakeLocation;
+  try {
+    var docLocationDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'location');
+    if (docLocationDesc && docLocationDesc.configurable) {
+      Object.defineProperty(Document.prototype, 'location', {
+        configurable: true,
+        enumerable: docLocationDesc.enumerable,
+        get: function () { return fakeLocation; },
+        set: function (value) { navigateTo(value, false); }
+      });
+    }
+  } catch (e) {}
+
   // ------------------------------------------------------------- per-site storage
 
   function isolateStorage(name) {
@@ -226,6 +336,7 @@
         try { raw = String(cookieDescriptor.get.call(document) || ''); } catch (e) { raw = ''; }
         var parts = raw.split(';');
         var visible = [];
+        var seen = {};
         for (var i = 0; i < parts.length; i++) {
           var part = parts[i].trim();
           if (!part) continue;
@@ -233,7 +344,11 @@
           if (eq === -1) continue;
           var name = part.slice(0, eq).trim();
           if (name.indexOf(COOKIE_PREFIX) === 0) {
-            visible.push(name.slice(COOKIE_PREFIX.length) + '=' + part.slice(eq + 1));
+            var original = name.slice(COOKIE_PREFIX.length);
+            // The scoped copy and the /p/ mirror copy have the same name; show it once.
+            if (Object.prototype.hasOwnProperty.call(seen, original)) continue;
+            seen[original] = true;
+            visible.push(original + '=' + part.slice(eq + 1));
           }
         }
         return visible.join('; ');
@@ -248,6 +363,7 @@
           if (!name) return;
           var cookieValue = pair.slice(eq + 1).trim();
           var attrs = [];
+          var expiryAttrs = [];
           var hasPath = false;
           for (var i = 0; i < parts.length; i++) {
             var part = parts[i].trim();
@@ -262,10 +378,27 @@
               attrs.push('Path=' + (cookieScopePath ? cookieScopePath + (p === '/' ? '/' : p) : p));
               continue;
             }
-            if (key === 'max-age' || key === 'expires') attrs.push(part);
+            if (key === 'max-age' || key === 'expires') {
+              attrs.push(part);
+              expiryAttrs.push(part);
+            }
           }
           if (!hasPath) attrs.push('Path=' + cookieDefaultPath());
           cookieDescriptor.set.call(document, COOKIE_PREFIX + name + '=' + cookieValue + '; ' + attrs.join('; '));
+          // Mirror on the whole /p/ path so WebSocket handshakes (/p/ws/...) carry the cookie.
+          cookieDescriptor.set.call(document, COOKIE_PREFIX + name + '=' + cookieValue + '; Path=' + PREFIX + (expiryAttrs.length ? '; ' + expiryAttrs.join('; ') : ''));
+          // Send the cookie to the Crow server jar too, so WebSocket handshakes get it.
+          if (nativeFetch) {
+            try {
+              nativeFetch(PROXY_ORIGIN + RUNTIME_PREFIX + 'cookie', {
+                method: 'POST',
+                credentials: 'same-origin',
+                keepalive: true,
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ url: cfg.target, cookie: String(value) })
+              }).catch(function () {});
+            } catch (e) {}
+          }
         } catch (e) {}
       }
     });
@@ -273,7 +406,6 @@
 
   // ------------------------------------------------------------------- fetch
 
-  var nativeFetch = window.fetch;
   if (nativeFetch) {
     var isRequestLike = function (input) {
       return typeof input === 'object' && input !== null && typeof input.url === 'string' && typeof input.method === 'string';
@@ -342,6 +474,21 @@
       }
     };
   }
+
+  // Response.url should show the site URL, not the proxy path.
+  try {
+    var responseUrlDesc = Object.getOwnPropertyDescriptor(Response.prototype, 'url');
+    if (responseUrlDesc && responseUrlDesc.get && responseUrlDesc.configurable) {
+      Object.defineProperty(Response.prototype, 'url', {
+        configurable: true,
+        enumerable: responseUrlDesc.enumerable,
+        get: function () {
+          var raw = responseUrlDesc.get.call(this);
+          return decodeProxyHref(raw) || raw;
+        }
+      });
+    }
+  } catch (e) {}
 
   // --------------------------------------------------------------------- XHR
 
@@ -558,6 +705,21 @@
   }
 
   try {
+    var nativeGetAttribute = Element.prototype.getAttribute;
+    Element.prototype.getAttribute = function (name) {
+      var value = nativeGetAttribute.call(this, name);
+      if (typeof value === 'string' && typeof name === 'string' && this && this.localName) {
+        var lname = name.toLowerCase();
+        if (URL_ATTRS[lname] || (lname === 'data' && this.localName === 'object')) {
+          var decoded = decodeProxyHref(value);
+          if (decoded) return decoded;
+        }
+      }
+      return value;
+    };
+  } catch (e) {}
+
+  try {
     var nativeSetAttribute = Element.prototype.setAttribute;
     Element.prototype.setAttribute = function (name, value) {
       try {
@@ -598,7 +760,14 @@
       Object.defineProperty(proto, entry[1], {
         configurable: true,
         enumerable: desc.enumerable,
-        get: desc.get,
+        get: kind === 'url' ? function () {
+          var value = desc.get.call(this);
+          if (typeof value === 'string') {
+            var decoded = decodeProxyHref(value);
+            if (decoded) return decoded;
+          }
+          return value;
+        } : desc.get,
         set: function (value) {
           try { value = transform(String(value)); } catch (e) {}
           return desc.set.call(this, value);
@@ -666,6 +835,29 @@
 
   // ------------------------------------------------------- document semantics
 
+  function patchDocumentGetter(prop, transform) {
+    try {
+      var owner = document;
+      var desc = null;
+      while (owner && !desc) {
+        desc = Object.getOwnPropertyDescriptor(owner, prop);
+        if (!desc) owner = Object.getPrototypeOf(owner);
+      }
+      if (!owner || !desc || !desc.get || !desc.configurable) return;
+      Object.defineProperty(owner, prop, {
+        configurable: true,
+        enumerable: desc.enumerable,
+        get: function () { return transform(desc.get.call(this)); },
+        set: desc.set
+      });
+    } catch (e) {}
+  }
+  patchDocumentGetter('URL', function (value) { return toSiteUrl(value); });
+  patchDocumentGetter('documentURI', function (value) { return toSiteUrl(value); });
+  patchDocumentGetter('referrer', function (value) {
+    return typeof value === 'string' && value ? (decodeProxyHref(value) || value) : value;
+  });
+
   try {
     if (baseGetter && baseProto) {
       Object.defineProperty(baseProto, 'baseURI', {
@@ -719,7 +911,7 @@
   } catch (e) {}
 
   window.__crow = {
-    version: '0.2.0',
+    version: '0.3.0',
     prefix: PREFIX,
     toProxied: toProxied,
     toOriginal: unproxyHref,

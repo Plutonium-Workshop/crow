@@ -4,7 +4,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const config = require('./src/config');
-const { SessionStore } = require('./src/cookies');
+const { SessionStore, getSessionId } = require('./src/cookies');
 const {
   parseProxyUrl,
   normalizeEntryUrl,
@@ -12,7 +12,7 @@ const {
   originalFromProxyHref,
   isProxyPath,
 } = require('./src/urls');
-const { handleProxyRequest } = require('./src/proxy');
+const { handleProxyRequest, readRequestBody } = require('./src/proxy');
 const { handleUpgrade } = require('./src/websocket');
 
 const MIME = {
@@ -38,11 +38,6 @@ const ROOT_FILES = {
   '/demo': 'demo.html',
   '/demo.html': 'demo.html',
 };
-
-// Stratos is a separate proxy bundle by another author. It is served unchanged
-// under /stratos/ so its service worker gets the scope it expects.
-const STRATOS_PREFIX = '/stratos';
-const STRATOS_DIR = path.join(config.ROOT, 'vendor', 'stratos');
 
 function sendText(res, status, text) {
   const buf = Buffer.from(String(text), 'utf8');
@@ -107,20 +102,6 @@ function serveAsset(req, res, pathname) {
   return serveFile(req, res, filePath, MIME[path.extname(filePath).toLowerCase()]);
 }
 
-function serveStratos(req, res, pathname) {
-  if (pathname === STRATOS_PREFIX) {
-    return redirect(res, STRATOS_PREFIX + '/');
-  }
-  let rel = pathname.slice(STRATOS_PREFIX.length + 1);
-  if (!rel) rel = 'index.html';
-  if (rel.includes('..') || rel.includes('\\') || rel.includes('\0') || !/^[a-zA-Z0-9._/-]+$/.test(rel)) {
-    return sendText(res, 404, 'Not found');
-  }
-  const filePath = path.resolve(STRATOS_DIR, rel);
-  if (!filePath.startsWith(STRATOS_DIR + path.sep)) return sendText(res, 404, 'Not found');
-  return serveFile(req, res, filePath, MIME[path.extname(filePath).toLowerCase()]);
-}
-
 function sendBadProxyUrl(res) {
   return sendHtml(res, 400, `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Invalid proxy URL · Crow</title>
@@ -128,6 +109,36 @@ function sendBadProxyUrl(res) {
 <body><main><h1>That is not a valid proxy URL</h1>
 <p>Crow URLs look like <code>/p/https/example.com/page</code>. Enter a link in the tester and Crow will build the URL for you.</p>
 <a href="/demo.html">Back to the proxy tester</a></main></body></html>`);
+}
+
+// The proxied page runtime mirrors document.cookie writes here so cookies set by page
+// scripts also reach WebSocket handshakes, which the browser sends without proxy-path cookies.
+async function handleCookieSync(req, res, sessions) {
+  if (req.method !== 'POST') return sendText(res, 405, 'Method not allowed');
+  let body;
+  try {
+    body = await readRequestBody(req, 16 * 1024);
+  } catch {
+    return sendText(res, 413, 'Request body too large');
+  }
+  let data;
+  try {
+    data = JSON.parse(body.toString('utf8'));
+  } catch {
+    return sendText(res, 400, 'Bad request');
+  }
+  if (!data || typeof data.url !== 'string' || typeof data.cookie !== 'string') return sendText(res, 400, 'Bad request');
+  let url;
+  try {
+    url = new URL(data.url);
+  } catch {
+    url = null;
+  }
+  if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return sendText(res, 400, 'Bad request');
+  const { session } = sessions.get(getSessionId(req));
+  session.jar.store(data.cookie.slice(0, 4096), url);
+  res.writeHead(204, { 'cache-control': 'no-store' });
+  res.end();
 }
 
 // Find and remove the "__crow=w" marker the runtime appends to worker script URLs.
@@ -170,6 +181,9 @@ async function route(req, res, sessions) {
     if (name === 'client.js' || name === 'worker.js') {
       return serveFile(req, res, path.join(config.PUBLIC_DIR, `crow.${name}`), 'text/javascript; charset=utf-8');
     }
+    if (name === 'cookie') {
+      return handleCookieSync(req, res, sessions);
+    }
     return sendText(res, 404, 'Not found');
   }
 
@@ -179,11 +193,6 @@ async function route(req, res, sessions) {
     const normalized = normalizeEntryUrl(input);
     if (!normalized) return redirect(res, '/demo.html?error=invalid');
     return redirect(res, proxyPathForUrl(new URL(normalized), true));
-  }
-
-  // 3b. Stratos proxy bundle (third-party, unmodified).
-  if (pathname === STRATOS_PREFIX || pathname.startsWith(STRATOS_PREFIX + '/')) {
-    return serveStratos(req, res, pathname);
   }
 
   // 4. Crow pages and static assets.

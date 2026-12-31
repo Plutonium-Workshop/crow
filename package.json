@@ -1,8 +1,8 @@
 {
   "name": "crow",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "Crow — a modern, lightweight web proxy with a server-side rewriter and client runtime.",
+  "description": "Crow — a modern, lightweight web proxy with a server-side rewriter, browser runtime, and built-in search.",
   "license": "BSL-1.0",
   "main": "server.js",
   "scripts": {

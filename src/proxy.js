@@ -10,6 +10,7 @@ const {
   getSessionId,
   mergeCookieHeader,
   rewriteSetCookieForBrowser,
+  mirrorSetCookieForBrowser,
 } = require('./cookies');
 const { rewriteHtml } = require('./rewrite/html');
 const { rewriteCss } = require('./rewrite/css');
@@ -190,6 +191,8 @@ async function handleProxyRequest(req, res, targetUrl, options = {}) {
       const stored = session.jar.store(line, targetUrl);
       const mirrored = rewriteSetCookieForBrowser(line, targetUrl, proxyScope, stored, cookiePrefix);
       if (mirrored) mirroredCookies.push(mirrored);
+      const mirror = mirrorSetCookieForBrowser(line, targetUrl, stored, cookiePrefix);
+      if (mirror) mirroredCookies.push(mirror);
     }
     if (isNew) {
       mirroredCookies.push(`${config.SESSION_COOKIE}=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`);

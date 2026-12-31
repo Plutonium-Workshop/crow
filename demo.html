@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Proxy Tester · Crow</title>
+  <title>Crow · Web Proxy</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -66,7 +66,7 @@
 
     main {
       width: 100%;
-      max-width: 1100px;
+      max-width: 1220px;
       margin: 0 auto;
       padding: 28px 24px 40px;
       display: flex;
@@ -76,7 +76,7 @@
     }
 
     .intro h1 { font-size: 24px; letter-spacing: -0.01em; margin-bottom: 6px; }
-    .intro p { color: var(--muted); font-size: 14px; line-height: 1.5; }
+    .intro p { color: var(--muted); font-size: 14px; line-height: 1.5; max-width: 780px; }
 
     .tester {
       background: var(--panel);
@@ -90,9 +90,7 @@
 
     .url-form { display: flex; gap: 10px; }
 
-    .url-form input {
-      flex: 1;
-      min-width: 0;
+    .url-form input, .url-form select {
       padding: 11px 14px;
       font-size: 15px;
       color: var(--text);
@@ -103,7 +101,9 @@
       font-family: inherit;
     }
 
-    .url-form input:focus { border-color: #5a5a68; }
+    .url-form input { flex: 1; min-width: 0; }
+    .url-form select { padding: 11px 12px; font-size: 14px; cursor: pointer; }
+    .url-form input:focus, .url-form select:focus { border-color: #5a5a68; }
     .url-form input::placeholder { color: #6d6d7a; }
 
     button, .button {
@@ -125,6 +125,7 @@
     }
 
     button:hover, .button:hover { opacity: 0.88; }
+    button:disabled { opacity: 0.5; cursor: default; }
 
     .button.secondary, button.secondary {
       background: var(--panel-2);
@@ -136,27 +137,19 @@
       border-radius: 8px;
     }
 
+    button.icon-secondary {
+      background: var(--panel-2);
+      color: var(--text);
+      border-color: var(--border);
+      font-weight: 500;
+      padding: 6px 11px;
+      font-size: 14px;
+      line-height: 1;
+      border-radius: 8px;
+    }
+
     .demo-links { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .demo-links .label { font-size: 12px; color: var(--muted); margin-right: 2px; }
-
-    .proxy-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    .proxy-pick .label { font-size: 12px; color: var(--muted); margin-right: 2px; }
-    .proxy-pick .chip[aria-pressed="true"] { border-color: #f2f2f2; background: #23232b; }
-    .proxy-pick .chip[aria-pressed="false"] { opacity: 0.65; }
-
-    .proxy-note { font-size: 12px; color: var(--muted); line-height: 1.5; }
-    .proxy-note[hidden] { display: none; }
-
-    .engine-helper {
-      position: fixed;
-      right: 0;
-      bottom: 0;
-      width: 1px;
-      height: 1px;
-      border: 0;
-      opacity: 0;
-      pointer-events: none;
-    }
 
     .chip {
       display: inline-flex;
@@ -181,6 +174,15 @@
     .status.error { color: #ff8f8f; }
     .status.ok { color: #9fe3a8; }
 
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 300px;
+      gap: 18px;
+      align-items: start;
+    }
+
+    .stage { min-width: 0; display: flex; flex-direction: column; }
+
     .viewer {
       background: var(--panel);
       border: 1px solid var(--border);
@@ -196,7 +198,7 @@
     .viewer-bar {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       padding: 10px 12px;
       border-bottom: 1px solid var(--border);
       background: var(--panel-2);
@@ -214,7 +216,7 @@
     }
 
     .viewer-frame-wrap { position: relative; flex: 1; background: #fff; }
-    .viewer iframe { display: block; width: 100%; height: 68vh; min-height: 420px; border: 0; background: #fff; }
+    .viewer iframe { display: block; width: 100%; height: 66vh; min-height: 420px; border: 0; background: #fff; }
 
     .empty {
       border: 1px dashed var(--border);
@@ -229,7 +231,48 @@
 
     .empty strong { color: var(--text); font-weight: 600; }
 
+    .sidebar { display: flex; flex-direction: column; gap: 14px; }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .panel[hidden] { display: none; }
+    .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .panel-head h3 { font-size: 14px; font-weight: 600; }
+
+    .tag {
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 2px 8px;
+      background: var(--panel-2);
+    }
+
+    .tests { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+    .test { display: flex; gap: 10px; align-items: flex-start; }
+    .test i { width: 9px; height: 9px; border-radius: 50%; background: #4a4a58; margin-top: 4px; flex: none; }
+    .test.ok i { background: #58c46b; }
+    .test.warn i { background: #e0b341; }
+    .test.bad i { background: #e06060; }
+    .test .name { font-size: 13px; line-height: 1.35; }
+    .test .detail { font-size: 12px; color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; }
+
+    .hint { font-size: 12px; color: var(--muted); line-height: 1.5; }
+
     footer.note { font-size: 12px; color: #6d6d7a; line-height: 1.5; }
+
+    @media (max-width: 900px) {
+      .workspace { grid-template-columns: minmax(0, 1fr); }
+    }
 
     @media (max-width: 640px) {
       .url-form { flex-direction: column; }
@@ -253,50 +296,64 @@
 
   <main>
     <section class="intro">
-      <h1>Proxy tester</h1>
-      <p>Enter a link and Crow will load it through the proxy you pick. Pick a demo link or open the result in a new tab if a site blocks frames.</p>
+      <h1>Crow</h1>
+      <p>Search the web or open any link. Crow loads the page through this machine, rewrites it so links keep working, and keeps each site's storage and cookies separate.</p>
     </section>
 
     <section class="tester">
-      <div class="proxy-pick" id="proxy-pick" role="group" aria-label="Proxy to use">
-        <span class="label">Proxy:</span>
-        <button type="button" class="chip" data-proxy="crow" aria-pressed="true"><span>Crow</span><small>this proxy</small></button>
-        <button type="button" class="chip" data-proxy="stratos" aria-pressed="false"><span>Stratos</span><small>friend's proxy</small></button>
-      </div>
-      <p class="proxy-note" id="proxy-note" hidden>Stratos is a separate proxy by another author. It is loaded unchanged from /stratos/, uses its own service worker and Wisp tunnel, and needs localhost or HTTPS.</p>
       <form class="url-form" id="url-form" autocomplete="off">
-        <input id="url-input" name="url" type="text" inputmode="url" placeholder="https://example.com" aria-label="Link to proxy" spellcheck="false" />
-        <button type="submit">Open in proxy</button>
+        <input id="url-input" name="url" type="text" inputmode="url" placeholder="Search the web or enter a link…" aria-label="Search or link to open" spellcheck="false" />
+        <select id="engine-select" aria-label="Search engine" title="Search engine">
+          <option value="bing" selected>Bing</option>
+          <option value="google">Google</option>
+          <option value="ddg">DuckDuckGo</option>
+        </select>
+        <button type="submit">Go</button>
       </form>
-      <div class="demo-links" id="demo-links" aria-label="Demo links">
-        <span class="label">Try:</span>
+      <div class="demo-links" id="demo-links" aria-label="Quick launch links">
+        <span class="label">Quick launch:</span>
       </div>
       <p class="status" id="status" role="status" aria-live="polite"></p>
     </section>
 
-    <div class="empty" id="viewer-empty">
-      <strong>No page loaded yet.</strong><br />
-      Pick a demo link above or enter any http(s) URL to test the proxy.
+    <div class="workspace">
+      <div class="stage">
+        <div class="empty" id="viewer-empty">
+          <strong>No page open yet.</strong><br />
+          Search the web, enter any http(s) link, or pick a quick launch link above.
+        </div>
+
+        <section class="viewer" id="viewer" hidden>
+          <div class="viewer-bar">
+            <button type="button" class="icon-secondary" id="go-back" title="Back" aria-label="Back">←</button>
+            <button type="button" class="icon-secondary" id="go-forward" title="Forward" aria-label="Forward">→</button>
+            <button type="button" class="icon-secondary" id="reload-frame" title="Reload" aria-label="Reload">⟳</button>
+            <span class="viewer-current" id="viewer-current" title=""></span>
+            <a class="button" id="open-new" href="#" target="_blank" rel="noopener" title="Open this page in a full browser tab">Full tab ↗</a>
+          </div>
+          <div class="viewer-frame-wrap">
+            <iframe
+              id="proxy-frame"
+              title="Proxied page"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-presentation allow-pointer-lock"
+              allow="fullscreen; autoplay; clipboard-read; clipboard-write"
+            ></iframe>
+          </div>
+        </section>
+      </div>
+
+      <aside class="sidebar">
+        <section class="panel" id="checks-panel">
+          <div class="panel-head"><h3>Engine checks</h3><span class="tag">LIVE</span></div>
+          <ul class="tests" id="test-list"></ul>
+          <button type="button" class="secondary" id="run-checks">Run all checks</button>
+          <p class="hint" id="check-summary">Checks run on load.</p>
+        </section>
+      </aside>
     </div>
 
-    <section class="viewer" id="viewer" hidden>
-      <div class="viewer-bar">
-        <span class="viewer-current" id="viewer-current" title=""></span>
-        <button type="button" class="secondary" id="reload-frame">Reload</button>
-        <a class="button secondary" id="open-new" href="#" target="_blank" rel="noopener">Open in new tab</a>
-      </div>
-      <div class="viewer-frame-wrap">
-        <iframe
-          id="proxy-frame"
-          title="Proxied page"
-          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-presentation allow-pointer-lock"
-          allow="fullscreen; autoplay; clipboard-read; clipboard-write"
-        ></iframe>
-      </div>
-    </section>
-
     <footer class="note">
-      Crow is a local proxy. Sites that refuse to be embedded in a frame may need the "Open in new tab" button. Crow loads links through the server on this machine. Stratos is a separate proxy and loads links through its own tunnel.
+      Crow runs on this machine. Sites that refuse to be embedded in a frame, or that need sign-in or captcha, work best in "Full tab". Proxied pages share the Crow origin, so do not open sites you do not trust while signed in to others.
     </footer>
   </main>
 

@@ -87,11 +87,12 @@ function normalizeEntryUrl(input) {
   if (typeof input !== 'string') return null;
   let s = input.trim();
   if (!s) return null;
+  const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(s);
   if (s.startsWith('//')) {
     s = `https:${s}`;
   } else if (!HTTP_SCHEME.test(s)) {
     if (/^[a-z][a-z0-9+.-]*:/i.test(s) && !/^[^/:]+:\d+(?:[/?#]|$)/.test(s)) return null;
-    s = `https://${s}`;
+    s = `${localHost ? 'http' : 'https'}://${s}`;
   }
   let u;
   try {
@@ -101,6 +102,7 @@ function normalizeEntryUrl(input) {
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
   if (!u.hostname) return null;
+  if (/%|\s/.test(u.hostname)) return null;
   return u.href;
 }
 

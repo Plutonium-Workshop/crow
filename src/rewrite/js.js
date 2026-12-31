@@ -248,19 +248,241 @@ function escapeForQuote(value, quote) {
   return s;
 }
 
-function transform(code, baseUrl) {
-  const n = code.length;
+const GLOBAL_OBJECTS = new Set(['window', 'document', 'self', 'top', 'parent', 'globalThis']);
+
+function tokenize(code) {
+  const tokens = [];
   let pos = 0;
   let prev = null;
+  while (pos < code.length) {
+    const tok = lexAt(code, pos, prev);
+    if (!tok) break;
+    tokens.push(tok);
+    prev = tok;
+    pos = tok.end;
+  }
+  return tokens;
+}
+
+// True when the script declares its own `location` binding (variable, parameter, import...).
+// In that case Crow leaves every `location` reference in that script untouched.
+function hasLocationBinding(tokens) {
+  const n = tokens.length;
+  const controlKeywords = new Set(['if', 'while', 'for', 'switch', 'catch', 'with']);
+  for (let i = 0; i < n; i++) {
+    const t = tokens[i];
+    if (t.type !== 'id') continue;
+    const v = t.value;
+    if (v === 'var' || v === 'let' || v === 'const') {
+      let depth = 0;
+      for (let j = i + 1; j < n; j++) {
+        const u = tokens[j];
+        if (u.type === 'punct') {
+          if (u.value === '(' || u.value === '[' || u.value === '{') {
+            depth += 1;
+            continue;
+          }
+          if (u.value === ')' || u.value === ']' || u.value === '}') {
+            if (depth === 0) break;
+            depth -= 1;
+            continue;
+          }
+          if (depth === 0 && (u.value === '=' || u.value === ';')) break;
+        } else if (u.type === 'id') {
+          if (depth === 0 && (u.value === 'in' || u.value === 'of')) break;
+          if (u.value === 'location') return true;
+        }
+      }
+    } else if (v === 'function' || v === 'class') {
+      const nameTok = tokens[i + 1];
+      if (nameTok && nameTok.type === 'id' && nameTok.value === 'location') return true;
+      if (v === 'function') {
+        let j = i + 1;
+        while (j < n && !(tokens[j].type === 'punct' && tokens[j].value === '(')) {
+          if (tokens[j].type === 'punct' && (tokens[j].value === ';' || tokens[j].value === '{')) break;
+          j += 1;
+        }
+        let depth = 0;
+        for (; j < n; j++) {
+          const u = tokens[j];
+          if (u.type === 'punct' && u.value === '(') depth += 1;
+          else if (u.type === 'punct' && u.value === ')') {
+            depth -= 1;
+            if (depth === 0) break;
+          } else if (u.type === 'id' && u.value === 'location') return true;
+        }
+      }
+    } else if (v === 'catch') {
+      const open = tokens[i + 1];
+      if (open && open.type === 'punct' && open.value === '(') {
+        for (let j = i + 2; j < n; j++) {
+          const u = tokens[j];
+          if (u.type === 'punct' && u.value === ')') break;
+          if (u.type === 'id' && u.value === 'location') return true;
+        }
+      }
+    } else if (v === 'import') {
+      const next = tokens[i + 1];
+      if (!next) continue;
+      if (next.type === 'string') continue;
+      if (next.type === 'punct' && (next.value === '(' || next.value === '.')) continue;
+      for (let j = i + 1; j < n; j++) {
+        const u = tokens[j];
+        if (u.type === 'punct' && u.value === ';') break;
+        if (u.type === 'string') break;
+        if (u.type === 'id' && u.value === 'from') break;
+        if (u.type === 'id' && u.value === 'location') return true;
+      }
+    } else if (v === 'export') {
+      const next = tokens[i + 1];
+      if (!next || next.type !== 'punct' || next.value !== '{') continue;
+      for (let j = i + 2; j < n; j++) {
+        const u = tokens[j];
+        if (u.type === 'punct' && u.value === '}') break;
+        if (u.type === 'id' && u.value === 'location') return true;
+      }
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    const t = tokens[i];
+    if (t.type === 'id' && t.value === 'location') {
+      const next = tokens[i + 1];
+      if (next && next.type === 'punct' && next.value === '=>') return true;
+    } else if (t.type === 'punct' && t.value === '(') {
+      let depth = 0;
+      let hasLoc = false;
+      let j = i;
+      for (; j < n; j++) {
+        const u = tokens[j];
+        if (u.type === 'punct' && u.value === '(') depth += 1;
+        else if (u.type === 'punct' && u.value === ')') {
+          depth -= 1;
+          if (depth === 0) break;
+        } else if (u.type === 'id' && u.value === 'location') {
+          hasLoc = true;
+        }
+      }
+      if (!hasLoc) continue;
+      const after = tokens[j + 1];
+      if (after && after.type === 'punct' && after.value === '=>') return true;
+      // Method or function definition such as `navigate(location) { ... }`.
+      const before = tokens[i - 1];
+      if (after && after.type === 'punct' && after.value === '{' && before && before.type === 'id' && !controlKeywords.has(before.value)) return true;
+    }
+  }
+  return false;
+}
+
+// Start offsets of identifiers that are class field or method names, so `location` there
+// (`class A { location = 1 }`) is not mistaken for the global location object.
+function findClassMemberNames(tokens) {
+  const names = new Set();
+  const n = tokens.length;
+  const modifiers = new Set(['static', 'async', 'get', 'set', 'accessor']);
+  const closers = { '(': ')', '[': ']', '{': '}' };
+  for (let i = 0; i < n; i++) {
+    const t = tokens[i];
+    if (t.type !== 'id' || t.value !== 'class') continue;
+    let j = i + 1;
+    let paren = 0;
+    let bodyFound = false;
+    for (; j < n; j++) {
+      const u = tokens[j];
+      if (u.type !== 'punct') continue;
+      if (u.value === '(' || u.value === '[') paren += 1;
+      else if (u.value === ')' || u.value === ']') paren -= 1;
+      else if (u.value === '{') {
+        if (paren === 0) {
+          bodyFound = true;
+          break;
+        }
+        paren += 1;
+      } else if (u.value === '}') {
+        paren -= 1;
+      }
+    }
+    if (!bodyFound) continue;
+    let memberPos = true;
+    const stack = [];
+    for (j = j + 1; j < n; j++) {
+      const u = tokens[j];
+      if (stack.length === 0) {
+        if (u.type === 'punct') {
+          if (u.value === '}') break;
+          if (u.value === ';' || u.value === '*') {
+            memberPos = true;
+            continue;
+          }
+          if (u.value === '=' || u.value === ',' || u.value === '.') {
+            memberPos = false;
+            continue;
+          }
+          if (u.value === '(' || u.value === '[' || u.value === '{') {
+            stack.push(closers[u.value]);
+            memberPos = false;
+            continue;
+          }
+        }
+        if (memberPos && u.type === 'id') {
+          if (modifiers.has(u.value)) continue;
+          names.add(u.start);
+          memberPos = false;
+          continue;
+        }
+        if (memberPos && (u.type === 'string' || u.type === 'num')) {
+          memberPos = false;
+          continue;
+        }
+        continue;
+      }
+      if (u.type === 'punct') {
+        if (u.value === '(' || u.value === '[' || u.value === '{') stack.push(closers[u.value]);
+        else if (u.value === stack[stack.length - 1]) {
+          stack.pop();
+          if (stack.length === 0) memberPos = u.value === '}';
+        }
+      }
+    }
+  }
+  return names;
+}
+
+function transform(code, baseUrl, opts) {
+  const options = opts || {};
+  const n = code.length;
+  const modules = options.modules !== false;
+  const locations = Boolean(options.locations);
+  const classMembers = options.classMembers || null;
+  let pos = 0;
+  let prev = null;
+  let prev2 = null;
+  let prev3 = null;
+  let prev4 = null;
+  let pending = null;
   let out = '';
   let last = 0;
 
   function read() {
-    const tok = lexAt(code, pos, prev);
+    const tok = pending || lexAt(code, pos, prev);
+    pending = null;
     if (!tok) return null;
     pos = tok.end;
+    prev4 = prev3;
+    prev3 = prev2;
+    prev2 = prev;
     prev = tok;
     return tok;
+  }
+
+  function peek() {
+    if (!pending) pending = lexAt(code, pos, prev);
+    return pending;
+  }
+
+  function replace(start, end, text) {
+    if (start < last) return;
+    out += code.slice(last, start) + text;
+    last = end;
   }
 
   function rewriteStringToken(tok) {
@@ -271,8 +493,82 @@ function transform(code, baseUrl) {
     if (rewritten === value) return;
     const quote = tok.raw[0];
     const next = `${quote}${escapeForQuote(rewritten, quote)}${quote}`;
-    out += code.slice(last, tok.start) + next;
-    last = tok.end;
+    replace(tok.start, tok.end, next);
+  }
+
+  // Route `location` reads and writes through the fake location object (window.__crow$location).
+  function handleLocation(tok) {
+    if (classMembers && classMembers.has(tok.start)) return;
+    const before = prev2;
+    const isMember = before && before.type === 'punct' && (before.value === '.' || before.value === '?.');
+    let start = tok.start;
+    let end = tok.end;
+    if (isMember) {
+      if (!(prev3 && prev3.type === 'id' && GLOBAL_OBJECTS.has(prev3.value))) return;
+      if (prev4 && prev4.type === 'punct' && (prev4.value === '.' || prev4.value === '?.')) return;
+      start = prev3.start;
+    } else if (before && before.type === 'id' && /^(?:var|let|const|function|class|new|catch|import|export)$/.test(before.value)) {
+      return;
+    }
+    const next = peek();
+    const nextVal = next && next.type === 'punct' ? next.value : null;
+    if (!isMember) {
+      const afterOpen = before && before.type === 'punct' && (before.value === '{' || before.value === ',' || before.value === ';' || before.value === '}');
+      // Object literal key (`{ location: ... }`) or method name (`location() {}`).
+      if (nextVal === ':' && before && before.type === 'punct' && (before.value === '{' || before.value === ',')) return;
+      // Possible object shorthand (`{ location }`): leave it alone instead of renaming the key.
+      if ((nextVal === '}' || nextVal === ',') && before && before.type === 'punct' && (before.value === '{' || before.value === ',')) return;
+      // Any `location(` is a method name or call; the global location is not callable.
+      if (nextVal === '(') return;
+      if (nextVal === ':' && (!before || afterOpen)) return;
+      // Destructuring default target, for example `({ location = 'x' } = obj)`.
+      if (nextVal === '=' && before && before.type === 'punct' && (before.value === '{' || before.value === '[' || before.value === ',')) return;
+    }
+    if (nextVal === '=') replace(start, end, '__crow$location.href');
+    else replace(start, end, '__crow$location');
+  }
+
+  function rewriteInner(inner) {
+    if (inner.indexOf('location') === -1) return inner;
+    const tokens = tokenize(inner);
+    if (hasLocationBinding(tokens)) return inner;
+    return transform(inner, baseUrl, { modules: false, locations: true, classMembers: findClassMemberNames(tokens) });
+  }
+
+  // Rewrite `location` references inside template literal `${...}` expressions.
+  function rewriteTemplateToken(tok) {
+    const raw = tok.raw;
+    if (raw.indexOf('${') === -1 || raw.indexOf('location') === -1) return;
+    let result = raw.charAt(0);
+    let changed = false;
+    let i = 1;
+    const len = raw.length;
+    while (i < len) {
+      const ch = raw[i];
+      if (ch === '\\') {
+        result += raw.slice(i, i + 2);
+        i += 2;
+        continue;
+      }
+      if (ch === '`') {
+        result += raw.slice(i);
+        break;
+      }
+      if (ch === '$' && raw[i + 1] === '{') {
+        const close = skipBalancedBraces(raw, i + 2);
+        if (close > i + 2 && close <= len) {
+          const inner = raw.slice(i + 2, close - 1);
+          const rewritten = rewriteInner(inner);
+          if (rewritten !== inner) changed = true;
+          result += '${' + rewritten + '}';
+          i = close;
+          continue;
+        }
+      }
+      result += ch;
+      i += 1;
+    }
+    if (changed) replace(tok.start, tok.end, result);
   }
 
   // Scan forward from `firstToken` for `from "specifier"` at depth 0.
@@ -304,6 +600,16 @@ function transform(code, baseUrl) {
     const before = prev;
     const tok = read();
     if (!tok) break;
+
+    if (locations && tok.type === 'id' && tok.value === 'location') {
+      handleLocation(tok);
+      continue;
+    }
+    if (locations && tok.type === 'template') {
+      rewriteTemplateToken(tok);
+      continue;
+    }
+    if (!modules) continue;
     if (tok.type !== 'id' || (tok.value !== 'import' && tok.value !== 'export')) continue;
     if (before && before.type === 'punct' && (before.value === '.' || before.value === '?.')) continue;
 
@@ -314,6 +620,7 @@ function transform(code, baseUrl) {
       if (t1.type === 'punct' && t1.value === '(') {
         const t2 = read();
         if (t2 && t2.type === 'string') rewriteStringToken(t2);
+        else if (locations && t2 && t2.type === 'id' && t2.value === 'location') handleLocation(t2);
         continue;
       }
       if (t1.type === 'string') {
@@ -337,11 +644,22 @@ function transform(code, baseUrl) {
   return out + code.slice(last);
 }
 
-function rewriteJsSpecifiers(code, baseUrl) {
+function rewriteJsSpecifiers(code, baseUrl, options = {}) {
   if (typeof code !== 'string' || !code || code.length > MAX_JS_LENGTH) return code;
-  if (code.indexOf('import') === -1 && code.indexOf('export') === -1) return code;
+  const modules = code.indexOf('import') !== -1 || code.indexOf('export') !== -1;
+  const wantLocations = options.rewriteLocation !== false && code.indexOf('location') !== -1;
+  let locations = false;
+  let classMembers = null;
+  if (wantLocations) {
+    const tokens = tokenize(code);
+    if (!hasLocationBinding(tokens)) {
+      locations = true;
+      classMembers = findClassMemberNames(tokens);
+    }
+  }
+  if (!modules && !locations) return code;
   try {
-    return transform(code, baseUrl);
+    return transform(code, baseUrl, { modules, locations, classMembers });
   } catch {
     return code;
   }

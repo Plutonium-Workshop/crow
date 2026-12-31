@@ -155,6 +155,7 @@ function findRawEnd(html, from, lname) {
 }
 
 function runtimeTag(ctx) {
+  const runtimePrefix = ctx.runtimePrefix || '/__crow/';
   let cfg;
   try {
     const origin = new URL(ctx.pageUrl).origin;
@@ -162,13 +163,13 @@ function runtimeTag(ctx) {
       target: ctx.pageUrl,
       origin,
       prefix: ctx.prefix || '/p/',
+      runtimePrefix,
       cookie: cookieNamespace(origin),
     });
   } catch {
     cfg = '{}';
   }
   const json = cfg.replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
-  const runtimePrefix = ctx.runtimePrefix || '/__crow/';
   return `<script data-crow="config">window.__CROW__=${json};</script><script data-crow="runtime" src="${runtimePrefix}client.js"></script>`;
 }
 
@@ -301,6 +302,10 @@ function rewriteHtml(html, options = {}) {
         if (rewritten !== decoded) newValue = rewritten;
       } else if (an === 'style') {
         const rewritten = rewriteCss(decoded, ctx.baseUrl);
+        if (rewritten !== decoded) newValue = rewritten;
+      } else if (an.length > 2 && an.startsWith('on')) {
+        // Inline event handlers are JavaScript too: route location and import references.
+        const rewritten = rewriteJsSpecifiers(decoded, ctx.baseUrl);
         if (rewritten !== decoded) newValue = rewritten;
       } else if (an === 'srcdoc' && lname === 'iframe') {
         if (ctx.depth < 3) {

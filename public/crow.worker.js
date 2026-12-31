@@ -30,9 +30,39 @@
     return scheme + '://' + hostAndPath + u.search + u.hash;
   }
 
-  function originalBase() {
-    return unproxyHref(self.location.href);
+  function stripWorkerMarker(raw) {
+    if (raw.indexOf('__crow=w') === -1) return raw;
+    return raw
+      .replace(/([?&])__crow=w&/, '$1')
+      .replace(/([?&])__crow=w(?=#|$)/, '');
   }
+
+  function originalBase() {
+    return unproxyHref(stripWorkerMarker(self.location.href));
+  }
+
+  // WorkerLocation is read-only and stays on the proxy path; expose the site address too.
+  try {
+    var siteUrl = originalBase();
+    var siteParts = parseAbs(siteUrl);
+    var fakeLocation = {};
+    if (siteParts) {
+      ['href', 'origin', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash'].forEach(function (prop) {
+        Object.defineProperty(fakeLocation, prop, {
+          configurable: true,
+          enumerable: true,
+          get: function () { return siteParts[prop]; },
+          set: function () {}
+        });
+      });
+    }
+    fakeLocation.assign = function () {};
+    fakeLocation.replace = function () {};
+    fakeLocation.reload = function () {};
+    fakeLocation.toString = function () { return siteUrl; };
+    fakeLocation.valueOf = function () { return siteUrl; };
+    self.__crow$location = fakeLocation;
+  } catch (e) {}
 
   function encodeTarget(u) {
     return PREFIX + u.protocol.slice(0, -1) + '/' + u.host + u.pathname + u.search + u.hash;

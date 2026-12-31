@@ -25,7 +25,14 @@ function handleUpgrade(req, clientSocket, head, { sessions }) {
   const port = Number(url.port) || (isSecure ? 443 : 80);
 
   const { session } = sessions.get(getSessionId(req));
-  const cookies = mergeCookieHeader(session.jar, { ...url, protocol: isSecure ? 'https:' : 'http:', hostname: url.hostname }, req.headers.cookie);
+  const cookieUrl = {
+    protocol: isSecure ? 'https:' : 'http:',
+    host: url.host,
+    hostname: url.hostname,
+    port: url.port,
+    pathname: url.pathname,
+  };
+  const cookies = mergeCookieHeader(session.jar, cookieUrl, req.headers.cookie);
 
   const lines = [
     `GET ${url.pathname}${url.search} HTTP/1.1`,

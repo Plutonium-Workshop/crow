@@ -1,8 +1,8 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const { SESSION_COOKIE, SESSION_TTL_MS, MAX_SESSIONS } = require('./config');
-const { COOKIE_NAMESPACE_RE } = require('./urls');
+const { PREFIX, SESSION_COOKIE, SESSION_TTL_MS, MAX_SESSIONS } = require('./config');
+const { cookieNamespace } = require('./urls');
 
 function defaultCookiePath(pathname) {
   if (!pathname || pathname[0] !== '/') return '/';
@@ -181,21 +181,48 @@ function getSessionId(req) {
   return parseCookieHeader(req.headers.cookie).get(SESSION_COOKIE) || null;
 }
 
+// Canonical origin string used to namespace a target URL. WebSocket targets use the
+// http(s) origin of the page that opened them, so wss:// maps to https://.
+function cookieOriginKey(url) {
+  const proto = url.protocol === 'https:' || url.protocol === 'wss:' ? 'https' : 'http';
+  const host = url.host || `${url.hostname}${url.port ? ':' + url.port : ''}`;
+  return `${proto}://${host}`;
+}
+
 // Server-side jar first, then browser cookies (JS-set cookies, mirrored copies) override by name.
-// Namespaced browser cookies (__crowc_<hash>_name) are mapped back to their original names.
+// Only browser cookies namespaced for this exact site are accepted; other sites' mirrored
+// cookies, stale cookies, and Crow's own session cookie are never forwarded upstream.
 function mergeCookieHeader(jar, url, browserCookieHeader) {
   const merged = new Map();
   for (const cookie of jar.get(url)) merged.set(cookie.name, cookie.value);
   const browser = parseCookieHeader(browserCookieHeader);
+  const prefix = cookieNamespace(cookieOriginKey(url));
   for (const [name, value] of browser) {
     if (name === SESSION_COOKIE) continue;
-    // Only Crow-namespaced cookies belong to a proxied site. Anything else on the proxy origin
-    // (stale or foreign cookies) is never forwarded upstream.
-    const match = COOKIE_NAMESPACE_RE.exec(name);
-    if (!match) continue;
-    merged.set(match[1], value);
+    if (!name.startsWith(prefix)) continue;
+    merged.set(name.slice(prefix.length), value);
   }
   return Array.from(merged, ([name, value]) => `${name}=${value}`).join('; ');
+}
+
+function cookieAttributeParts(parts) {
+  const keep = [];
+  let hasSameSite = false;
+  for (let i = 1; i < parts.length; i++) {
+    const part = parts[i].trim();
+    if (!part) continue;
+    const idx = part.indexOf('=');
+    const key = (idx === -1 ? part : part.slice(0, idx)).trim().toLowerCase();
+    if (key === 'domain' || key === 'secure' || key === 'partitioned' || key === 'path') continue;
+    if (key === 'samesite') {
+      hasSameSite = true;
+      keep.push('SameSite=Lax');
+    } else if (key === 'max-age' || key === 'expires' || key === 'httponly' || key === 'priority') {
+      keep.push(part);
+    }
+  }
+  if (!hasSameSite) keep.push('SameSite=Lax');
+  return keep;
 }
 
 // Scope an upstream cookie to the proxy path of its site and namespace its name, so browser
@@ -209,25 +236,19 @@ function rewriteSetCookieForBrowser(line, requestUrl, proxyScope, jarCookie, coo
   const base = `/p/${proxyScope.scheme}/${proxyScope.host}`;
   const cookiePath = base + (cookie.path.startsWith('/') ? cookie.path : `/${cookie.path}`);
   const scopedName = `${cookiePrefix || ''}${cookie.name}=${cookie.value}`;
-  const keep = [scopedName, `Path=${cookiePath}`];
-  let hasSameSite = false;
-  for (let i = 1; i < parts.length; i++) {
-    const part = parts[i].trim();
-    if (!part) continue;
-    const idx = part.indexOf('=');
-    const key = (idx === -1 ? part : part.slice(0, idx)).trim().toLowerCase();
-    const val = idx === -1 ? '' : part.slice(idx + 1).trim();
-    if (key === 'domain' || key === 'secure' || key === 'partitioned' || key === 'path') continue;
-    if (key === 'samesite') {
-      hasSameSite = true;
-      const v = val.toLowerCase();
-      keep.push(v === 'strict' ? 'SameSite=Strict' : v === 'none' ? 'SameSite=Lax' : v === 'lax' ? 'SameSite=Lax' : 'SameSite=Lax');
-    } else if (key === 'max-age' || key === 'expires' || key === 'httponly' || key === 'priority') {
-      keep.push(part);
-    }
-  }
-  if (!hasSameSite) keep.push('SameSite=Lax');
-  return keep.join('; ');
+  return [scopedName, `Path=${cookiePath}`, ...cookieAttributeParts(parts)].join('; ');
+}
+
+// A second copy on the whole /p/ path, so requests to /p/ws/... (WebSocket handshakes)
+// carry the cookie too. The server filters mirrored cookies by site namespace.
+function mirrorSetCookieForBrowser(line, requestUrl, jarCookie, cookiePrefix) {
+  const parts = String(line).split(';');
+  const nv = parts[0].trim();
+  if (nv.indexOf('=') <= 0) return null;
+  const cookie = jarCookie || parseSetCookie(line, requestUrl);
+  if (!cookie) return null;
+  const scopedName = `${cookiePrefix || ''}${cookie.name}=${cookie.value}`;
+  return [scopedName, `Path=${PREFIX}`, ...cookieAttributeParts(parts)].join('; ');
 }
 
 module.exports = {
@@ -238,4 +259,5 @@ module.exports = {
   getSessionId,
   mergeCookieHeader,
   rewriteSetCookieForBrowser,
+  mirrorSetCookieForBrowser,
 };
