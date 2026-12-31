@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Crow</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: #0e0e11;
+      color: #f2f2f2;
+      text-align: center;
+    }
+
+    .logo {
+      width: 160px;
+      height: auto;
+      display: block;
+    }
+
+    .badge {
+      font-size: 13px;
+      letter-spacing: 0.04em;
+      padding: 4px 12px;
+      border-radius: 999px;
+      border: 1px solid #2e2e36;
+      color: #b8b8c2;
+      background: #17171c;
+    }
+
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+    }
+
+    footer span { color: #8a8a96; }
+
+    footer a {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #f2f2f2;
+      text-decoration: none;
+      font-weight: 600;
+    }
+
+    footer a:hover { text-decoration: underline; }
+
+    .avatar {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <img class="logo" src="assets/crow.png" alt="Crow logo" />
+  <h1>Crow</h1>
+  <span class="badge">In Development</span>
+  <footer>
+    <span>Developer</span>
+    <a href="https://github.com/xXmizzeryXx" target="_blank" rel="noopener">
+      <img class="avatar" src="https://github.com/xXmizzeryXx.png" alt="xXmizzeryXx" />
+      xXmizzeryXx
+    </a>
+  </footer>
+</body>
+</html>
