@@ -8,8 +8,10 @@
   A modern, lightweight web proxy.
 </p>
 
-![Status](https://img.shields.io/badge/status-in_development-white?style=flat-square)
-![License](https://img.shields.io/badge/license-open_source-white?style=flat-square)
+<p align="center">
+  <img src="https://img.shields.io/badge/status-in_development-white?style=flat-square" />
+  <img src="https://img.shields.io/badge/license-open_source-white?style=flat-square" />
+</p>
 
 ## About
 
